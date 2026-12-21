@@ -11,6 +11,10 @@ app.add_middleware(CORSMiddleware, allow_origins=[o.strip() for o in settings.CO
                    allow_methods=["*"], allow_headers=["*"])
 from app.api import auth
 app.include_router(auth.router)
+
+from app.api import restaurants
+app.include_router(restaurants.router)
+
 @app.exception_handler(AppError)
 async def app_error(_: Request, e: AppError):
     return JSONResponse(status_code=e.status, content={"error": {"code": e.code, "message": e.message, "details": e.details}})
