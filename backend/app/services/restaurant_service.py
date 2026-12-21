@@ -2,7 +2,7 @@ from sqlalchemy import text
 from app.services.eta_service import eta_minutes
 from app.services.guardrails import check_dish, clean_description
 
-def search(conn, profile, *, city=None, cuisine=None, min_rating=None, max_price_band=None,
+def search(conn, profile, *, city=None, cuisine=None, diet=None, min_rating=None, max_price_band=None,
            max_eta=None, sort="rating", limit=20, offset=0, include_closed=False):
     where, p = ["lower(r.city)=lower(:city)"], {"city": city or profile["city"]}
     if cuisine:
@@ -23,10 +23,10 @@ def search(conn, profile, *, city=None, cuisine=None, min_rating=None, max_price
     dishes = conn.execute(
         text("SELECT restaurant_id, veg_type, jain_friendly, allergens FROM dishes WHERE restaurant_id = ANY(:ids)"),
         {"ids": ids}).mappings().all() if ids else []
-
+    view_profile = {**profile, "diet": diet} if diet else profile   # only changes which restaurants are listed
     suitable: dict[str, int] = {}          # how many dishes are safe for THIS user, per restaurant
     for d in dishes:
-        if not check_dish(profile, dict(d)):
+        if not check_dish(view_profile, dict(d)):
             suitable[d["restaurant_id"]] = suitable.get(d["restaurant_id"], 0) + 1
 
     out = []

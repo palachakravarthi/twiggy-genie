@@ -108,3 +108,15 @@ def clear(conn, profile) -> dict:
     conn.execute(text("DELETE FROM cart_items WHERE cart_id = :c"), {"c": cid})
     _touch(conn, cid)
     return view(conn, profile)
+def set_dish_quantity(conn, profile, dish_id: str, quantity: int) -> dict:
+    """Set an absolute quantity for a dish. 0 removes it."""
+    if not 0 <= quantity <= 99:
+        raise AppError(422, "invalid_quantity", "Quantity must be between 0 and 99")
+    cid = _cart_id(conn, profile["user_id"])
+    row = conn.execute(text("SELECT id FROM cart_items WHERE cart_id=:c AND dish_id=:d"),
+                       {"c": cid, "d": dish_id}).first()
+    if quantity == 0:
+        return remove_item(conn, profile, str(row[0])) if row else view(conn, profile)
+    if row:
+        return update_item(conn, profile, str(row[0]), quantity)
+    return add_item(conn, profile, dish_id, quantity)

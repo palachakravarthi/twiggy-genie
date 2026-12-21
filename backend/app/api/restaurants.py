@@ -19,9 +19,10 @@ def list_restaurants(
     include_closed: bool = False,
     profile=Depends(get_profile),
     conn=Depends(get_conn),
+    diet: str | None = Query(None, pattern="^(veg|jain|eggetarian|nonveg)$"),
 ):
     return restaurant_service.search(conn, profile, city=city, cuisine=cuisine, min_rating=min_rating,
-                                     max_price_band=max_price_band, max_eta=max_eta, sort=sort,
+                                     max_price_band=max_price_band, diet=diet, max_eta=max_eta, sort=sort,
                                      limit=limit, offset=offset, include_closed=include_closed)
 @router.get("/restaurants/{restaurant_id}/menu")
 def menu(
