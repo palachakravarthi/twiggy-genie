@@ -5,6 +5,7 @@ from app.core.exceptions import AppError
 from app.services import cart_service
 from app.services.eta_service import eta_minutes
 from app.services.guardrails import check_dish
+from app.core.config import settings
 
 CONFIRM_TTL_MIN = 5
 HIGH_VALUE = cart_service.HIGH_VALUE   # 2000
@@ -148,3 +149,110 @@ def place(conn, profile, confirmation_id: str, approve_high_value: bool = False)
             "estimated_delivery_minutes": eta, "delivery_address": profile["delivery_address"],
             "items": [{"dish_id": l["dish_id"], "name": l["name"], "quantity": l["quantity"],
                        "unit_price": float(l["price"])} for l in lines]}
+# ---------- Tracking, listing, cancelling and the status simulator ----------
+
+# (status, fraction of the ETA at which the order reaches it)
+STAGES = [("PLACED", 0.0), ("ACCEPTED", 0.10), ("PREPARING", 0.25), ("OUT_FOR_DELIVERY", 0.60), ("DELIVERED", 1.0)]
+STAGE_NAMES = [s for s, _ in STAGES]
+STAGE_FRAC = dict(STAGES)
+CANCELLABLE = ("PLACED", "ACCEPTED", "PREPARING")   # not once it is out for delivery
+
+
+def _total_sim_seconds(o) -> float:
+    return max(o["estimated_delivery_minutes"] or 30, 1) * 60
+
+
+def _target_status(o) -> str:
+    elapsed = float(o["age_s"]) * settings.SIM_SPEED
+    total = _total_sim_seconds(o)
+    status = "PLACED"
+    for name, frac in STAGES:
+        if elapsed >= frac * total:
+            status = name
+    return status
+
+
+def _get_order(conn, profile, order_id: str, lock: bool = False):
+    try:
+        oid = str(uuid.UUID(str(order_id)))
+    except (ValueError, TypeError):
+        raise AppError(404, "order_not_found", "Order not found")
+    sql = """SELECT o.id, o.restaurant_id, o.status, o.total_amount, o.delivery_address,
+                    o.estimated_delivery_minutes, o.created_at, r.name AS restaurant_name,
+                    EXTRACT(EPOCH FROM (now() - o.created_at)) AS age_s
+             FROM orders o JOIN restaurants r ON r.id = o.restaurant_id
+             WHERE o.id = :i AND o.user_id = :u"""
+    if lock:
+        sql += " FOR UPDATE OF o"
+    row = conn.execute(text(sql), {"i": oid, "u": profile["user_id"]}).mappings().first()
+    if not row:                      # also the answer for someone else's order: no existence leak
+        raise AppError(404, "order_not_found", "Order not found")
+    return dict(row)
+
+
+def _sync(conn, o) -> str:
+    """Advance the stored status to what the simulator says it should be now."""
+    current = o["status"]
+    if current in ("CANCELLED", "DELIVERED"):
+        return current
+    target = _target_status(o)
+    if STAGE_NAMES.index(target) <= STAGE_NAMES.index(current):
+        return current
+    moved = conn.execute(text("UPDATE orders SET status=:n, updated_at=now() WHERE id=:i AND status=:old"),
+                         {"n": target, "i": str(o["id"]), "old": current})
+    if moved.rowcount != 1:          # someone else advanced it first
+        return conn.execute(text("SELECT status FROM orders WHERE id=:i"), {"i": str(o["id"])}).scalar_one()
+    for s in STAGE_NAMES[STAGE_NAMES.index(current) + 1: STAGE_NAMES.index(target) + 1]:
+        offset = STAGE_FRAC[s] * _total_sim_seconds(o) / settings.SIM_SPEED
+        conn.execute(text("""INSERT INTO order_status_history(order_id, status, created_at)
+                             VALUES (:i, :s, :c + make_interval(secs => :off))"""),
+                     {"i": str(o["id"]), "s": s, "c": o["created_at"], "off": offset})
+    return target
+
+
+def _summary(o, status) -> dict:
+    remaining = None
+    if status not in ("CANCELLED", "DELIVERED"):
+        left = _total_sim_seconds(o) - float(o["age_s"]) * settings.SIM_SPEED
+        remaining = max(0, round(left / 60))
+    return {"order_id": str(o["id"]), "status": status, "restaurant_id": o["restaurant_id"],
+            "restaurant_name": o["restaurant_name"], "total": float(o["total_amount"]),
+            "estimated_delivery_minutes": o["estimated_delivery_minutes"],
+            "minutes_remaining": remaining, "delivery_address": o["delivery_address"],
+            "placed_at": o["created_at"].isoformat()}
+
+
+def track(conn, profile, order_id: str) -> dict:
+    o = _get_order(conn, profile, order_id, lock=True)
+    status = _sync(conn, o)
+    items = conn.execute(text("""SELECT dish_id, dish_name AS name, unit_price, quantity, subtotal
+                                 FROM order_items WHERE order_id=:i ORDER BY dish_id"""),
+                         {"i": str(o["id"])}).mappings().all()
+    history = conn.execute(text("SELECT status, created_at FROM order_status_history WHERE order_id=:i ORDER BY created_at"),
+                           {"i": str(o["id"])}).mappings().all()
+    out = _summary(o, status)
+    out["items"] = [{**i, "unit_price": float(i["unit_price"]), "subtotal": float(i["subtotal"])} for i in items]
+    out["history"] = [{"status": h["status"], "at": h["created_at"].isoformat()} for h in history]
+    return out
+
+
+def list_orders(conn, profile, limit: int = 50) -> dict:
+    ids = [r[0] for r in conn.execute(text("SELECT id FROM orders WHERE user_id=:u ORDER BY created_at DESC LIMIT :l"),
+                                      {"u": profile["user_id"], "l": limit}).all()]
+    orders = []
+    for i in ids:
+        o = _get_order(conn, profile, str(i), lock=True)
+        orders.append(_summary(o, _sync(conn, o)))
+    return {"count": len(orders), "orders": orders}
+
+
+def cancel(conn, profile, order_id: str) -> dict:
+    o = _get_order(conn, profile, order_id, lock=True)
+    status = _sync(conn, o)                         # judge cancellation on the up-to-date status
+    if status not in CANCELLABLE:
+        raise AppError(409, "not_cancellable", f"Order is {status} and can no longer be cancelled",
+                       {"status": status})
+    conn.execute(text("UPDATE orders SET status='CANCELLED', updated_at=now() WHERE id=:i"), {"i": str(o["id"])})
+    conn.execute(text("INSERT INTO order_status_history(order_id, status) VALUES (:i, 'CANCELLED')"), {"i": str(o["id"])})
+    o["status"] = "CANCELLED"
+    return _summary(o, "CANCELLED")

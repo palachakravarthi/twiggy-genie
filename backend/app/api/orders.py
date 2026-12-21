@@ -20,3 +20,17 @@ def preview(profile=Depends(get_profile), conn=Depends(get_conn)):
 @router.post("/orders/place")
 def place(body: PlaceIn, profile=Depends(get_profile), conn=Depends(get_conn)):
     return svc.place(conn, profile, body.confirmation_id, body.approve_high_value)
+
+@router.get("/orders")
+def list_my_orders(profile=Depends(get_profile), conn=Depends(get_conn)):
+    return svc.list_orders(conn, profile)
+
+
+@router.get("/orders/{order_id}")
+def get_order(order_id: str, profile=Depends(get_profile), conn=Depends(get_conn)):
+    return svc.track(conn, profile, order_id)
+
+
+@router.post("/orders/{order_id}/cancel")
+def cancel_order(order_id: str, profile=Depends(get_profile), conn=Depends(get_conn)):
+    return svc.cancel(conn, profile, order_id)

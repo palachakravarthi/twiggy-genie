@@ -10,5 +10,5 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = "gemini-2.5-flash"  # check AI Studio for the current model name
     APP_ENV: str = "dev"
     CORS_ORIGINS: str = "http://localhost:5173"
-
+    SIM_SPEED: float = 10.0   # 10 = a 30-minute ETA plays out in about 3 real minutes
 settings = Settings()
