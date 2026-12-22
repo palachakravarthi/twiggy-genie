@@ -13,6 +13,7 @@ env/
 __pycache__/
 *.py[cod]
 .pytest_cache/
+*.pyc
 
 # IDE and operating system
 .vscode/
