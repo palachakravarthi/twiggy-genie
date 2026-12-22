@@ -10,6 +10,7 @@ from app.core.config import settings
 from app.core.database import engine
 from app.core.exceptions import AppError
 from app.mcp_server.server import mcp, mcp_asgi
+from app.api import auth, carts, chat, orders, restaurants
 
 
 @asynccontextmanager
@@ -40,5 +41,6 @@ app.include_router(auth.router)
 app.include_router(restaurants.router)
 app.include_router(carts.router)
 app.include_router(orders.router)
+app.include_router(chat.router)
 
 app.mount("/", mcp_asgi)   # MUST stay last: serves /mcp

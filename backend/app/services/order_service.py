@@ -67,10 +67,18 @@ def preview(conn, profile) -> dict:
     snap = _snapshot(lines, total)
     eta = _eta(profile, lines)
     row = conn.execute(text("""
-        INSERT INTO confirmations(user_id, cart_id, cart_updated_at, snapshot, expires_at)
-        VALUES (:u, :c, :cu, CAST(:s AS jsonb), now() + make_interval(mins => :ttl))
-        RETURNING id, expires_at"""),
-        {"u": profile["user_id"], "c": cart_id, "cu": cart_updated, "s": json.dumps(snap), "ttl": CONFIRM_TTL_MIN}).one()
+        SELECT id, expires_at FROM confirmations
+        WHERE user_id = :u AND cart_id = :c AND cart_updated_at = :cu
+          AND used_at IS NULL AND expires_at > now()
+        ORDER BY created_at DESC LIMIT 1"""),
+        {"u": profile["user_id"], "c": cart_id, "cu": cart_updated}).first()
+    if row is None:       # same cart state and an unexpired preview already exists -> reuse it
+        row = conn.execute(text("""
+            INSERT INTO confirmations(user_id, cart_id, cart_updated_at, snapshot, expires_at)
+            VALUES (:u, :c, :cu, CAST(:s AS jsonb), now() + make_interval(mins => :ttl))
+            RETURNING id, expires_at"""),
+            {"u": profile["user_id"], "c": cart_id, "cu": cart_updated, "s": json.dumps(snap),
+             "ttl": CONFIRM_TTL_MIN}).one()
     return {
         "confirmation_id": str(row[0]),
         "expires_at": row[1].isoformat(),
