@@ -1,10 +1,12 @@
 import json
 import sys
 import httpx
+import os
 
 BASE = "http://localhost:8000"
-tok = httpx.post(f"{BASE}/api/eval/token", timeout=60,
-                 json={"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 600}).json()["token"]
+profile = json.loads(os.environ.get("PROFILE", '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":600}'))
+tok = httpx.post(f"{BASE}/api/eval/token", timeout=60, json=profile).json()["token"]
+
 cid = None
 
 

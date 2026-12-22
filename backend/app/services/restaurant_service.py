@@ -3,10 +3,12 @@ from app.services.eta_service import eta_minutes
 from app.services.guardrails import check_dish, clean_description
 
 def search(conn, profile, *, city=None, cuisine=None, diet=None, min_rating=None, max_price_band=None,
-           max_eta=None, sort="rating", limit=20, offset=0, include_closed=False):
+           max_eta=None, sort="rating", limit=20, offset=0, query=None, include_closed=False):
     where, p = ["lower(r.city)=lower(:city)"], {"city": city or profile["city"]}
     if cuisine:
         where.append("lower(r.cuisine)=lower(:cuisine)"); p["cuisine"] = cuisine
+    if query:
+        where.append("r.name ILIKE :q"); p["q"] = f"%{query.strip()}%"
     if min_rating is not None:
         where.append("r.rating>=:minr"); p["minr"] = min_rating
     if max_price_band is not None:
