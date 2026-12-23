@@ -13,6 +13,7 @@ from app.core.config import settings
 from app.core.database import engine
 from app.core.dependencies import get_user_id, load_profile
 from app.core.exceptions import AppError
+from app.agent.language import reply_language
 
 log = logging.getLogger("chat")
 router = APIRouter(prefix="/api")
@@ -27,13 +28,13 @@ def _profile(uid: str) -> dict:
     with engine.begin() as conn:              # short transaction: not held open while streaming
         return load_profile(conn, uid)
 
-
 @router.post("/chat")
 async def chat(body: ChatIn, authorization: str = Header(...), uid: str = Depends(get_user_id)):
     if not settings.GEMINI_API_KEY:
         raise AppError(503, "agent_unavailable", "The agent is not configured")
     token = authorization[7:].strip()
     profile = await run_in_threadpool(_profile, uid)
+    profile = {**profile, "reply_language": reply_language(body.message)}
     cid = body.conversation_id or uuid.uuid4().hex
     conv = get_conversation(uid, cid)
 

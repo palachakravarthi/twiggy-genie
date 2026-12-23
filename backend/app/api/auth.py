@@ -34,6 +34,9 @@ def update_profile(body: ProfileUpdate, profile=Depends(get_profile), conn=Depen
         data["allergens"] = norm_allergens(data["allergens"])
     if "city" in data:
         data["city"] = svc.norm_city(data["city"])
+    if "city" in data and "delivery_address" not in data \
+            and profile.get("delivery_address") == f"Home address, {profile['city']}":
+        data["delivery_address"] = f"Home address, {data['city']}"
     if data:
         sets = ", ".join(f"{k}=:{k}" for k in data)   # keys come from the Pydantic model, never from the client
         conn.execute(text(f"UPDATE profiles SET {sets}, updated_at=now() WHERE user_id=:uid"),

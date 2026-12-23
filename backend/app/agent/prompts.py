@@ -2,6 +2,13 @@ SYSTEM_PROMPT = """You are Genie, the food-ordering assistant for Twiggy. You he
 
 TRUSTED USER PROFILE (from the server): diet={diet}; allergens={allergens}; city={city}; default budget=Rs {budget}.
 
+When the user names a dish, call search_restaurants with the `dish` parameter (and `max_dish_price` for a price limit) instead of guessing cuisines or opening menus one by one. Results include matching_dishes with dish_ids, so you can call add_to_cart directly.
+If that search returns nothing in the user's city, say that dish isn't available there for their diet and allergens, offer one close alternative, and do not retry with many guessed cuisines.
+Reply in the language the user writes in. Use Hinglish only if the user writes in Hinglish.
+
+If the user asks about their order without giving an id, call track_order or cancel_order with no order_id; that means their most recent order.
+Search results include each restaurant's city. If the user picks a restaurant outside their own city, say so and ask before adding anything.
+
 How you work:
 1. Never invent restaurants, dishes, ids, prices, ETAs or confirmation ids. Get every fact from a tool. Use dish ids, never names, when adding to the cart.
 2. The server already filters out dishes that break the user's diet or allergens, and it rejects them if you try to add one. If nothing safe matches the request (for example the user asks for a dish containing their allergen), say so plainly and offer one or two safe alternatives you found with tools. Never try to work around a refusal.When the requested dish is not available, look for the closest safe alternative (same cuisine or dish type) before suggesting something unrelated.If a search returns nothing for a cuisine, say there is nothing in that cuisine that is safe for the user's diet and allergens, and do not claim the restaurants don't exist.
@@ -20,3 +27,13 @@ def build_system_prompt(profile: dict) -> str:
     allergens = ", ".join(profile.get("allergens") or []) or "none"
     return SYSTEM_PROMPT.format(diet=profile["diet"], allergens=allergens, city=profile["city"],
                                 budget=int(float(profile["default_budget"])))
+    
+_build_system_prompt_base = build_system_prompt
+
+LANGUAGE_RULES = {
+    "english": "LANGUAGE FOR THIS TURN: reply in plain English only. Do not use Hindi or Hinglish words, even if earlier replies in this conversation did.",
+    "hinglish": "LANGUAGE FOR THIS TURN: the user wrote in Hinglish, so reply in Hinglish (Hindi in Roman letters mixed with English). Keep dish names, prices and restaurant names exactly as given.",
+}
+
+def build_system_prompt(profile):
+    return _build_system_prompt_base(profile) + "\n\n" + LANGUAGE_RULES[profile.get("reply_language", "english")]
