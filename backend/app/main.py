@@ -30,10 +30,10 @@ async def app_error(_: Request, e: AppError):
                         content={"error": {"code": e.code, "message": e.message, "details": e.details}})
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])
 def health():
     with engine.connect() as c:
-        c.execute(text("SELECT 1"))
+        c.execute(text("SELECT id FROM restaurants LIMIT 1"))
     return {"status": "ok"}
 
 
